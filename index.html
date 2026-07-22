@@ -29,6 +29,116 @@
 <div id="root"></div>
 
 <script type="text/babel">
+function PronunciationRecorder({ expectedText, exerciseType, targetWord, styles, onAssessed }) {
+  const [status, setStatus] = React.useState('idle');
+  const [assessment, setAssessment] = React.useState(null);
+  const [message, setMessage] = React.useState('');
+  const [recording, setRecording] = React.useState(null);
+  const [recordingUrl, setRecordingUrl] = React.useState('');
+  const [elapsedMs, setElapsedMs] = React.useState(0);
+  const recorderRef = React.useRef(null);
+  const streamRef = React.useRef(null);
+  const timeoutRef = React.useRef(null);
+  const tickerRef = React.useRef(null);
+  const startedAtRef = React.useRef(0);
+
+  const releaseMicrophone = () => {
+    clearTimeout(timeoutRef.current); clearInterval(tickerRef.current);
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  };
+
+  const discard = () => {
+    if (recordingUrl) URL.revokeObjectURL(recordingUrl);
+    setRecording(null); setRecordingUrl(''); setAssessment(null); setMessage(''); setElapsedMs(0); setStatus('idle');
+  };
+
+  React.useEffect(() => () => { releaseMicrophone(); if (recordingUrl) URL.revokeObjectURL(recordingUrl); }, [recordingUrl]);
+  React.useEffect(() => {
+    releaseMicrophone(); discard();
+  }, [expectedText]);
+
+  const submitAudio = async () => {
+    if (!recording) return;
+    setStatus('loading');
+    try {
+      const form = new FormData();
+      form.append('audio', recording, 'reading-recording'); form.append('expectedText', expectedText);
+      form.append('exerciseType', exerciseType); form.append('durationMs', String(elapsedMs));
+      if (targetWord) form.append('targetWord', targetWord);
+      const response = await fetch('/api/pronunciation/assess', { method: 'POST', body: form });
+      const result = await response.json();
+      if (!response.ok) {
+        const error = new Error(result?.error?.message || 'Assessment failed. Please try again.');
+        error.code = result?.error?.code;
+        throw error;
+      }
+      setAssessment(result); setStatus(result.status); if (result.status === 'passed') onAssessed(result);
+    } catch (error) {
+      const unusable = error.code === 'unusable_audio' || error.code === 'transcription_failed';
+      setStatus(unusable ? 'unusable' : 'error');
+      setMessage(unusable ? 'We couldn’t hear that clearly. Try again somewhere quieter.' : (error.message || 'Something went wrong. Please try again.'));
+    }
+  };
+
+  const startRecording = async () => {
+    if (status === 'recording' || status === 'loading') return; discard();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      streamRef.current = stream;
+      const preferredTypes = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/wav'];
+      const mimeType = preferredTypes.find((type) => MediaRecorder.isTypeSupported(type));
+      if (!mimeType) throw new Error('No supported recording format is available.');
+      const recorder = new MediaRecorder(stream, { mimeType });
+      const chunks = [];
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = () => {
+        const blob = new Blob(chunks, { type: recorder.mimeType });
+        releaseMicrophone();
+        if (blob.size < 1000) {
+          setStatus('unusable'); setMessage('That recording was too short. Tap and say the whole word.');
+        } else {
+          setRecording(blob); setRecordingUrl(URL.createObjectURL(blob)); setStatus('preview');
+        }
+      };
+      recorderRef.current = recorder;
+      startedAtRef.current = performance.now(); recorder.start(); setStatus('recording');
+      tickerRef.current = setInterval(() => setElapsedMs(Math.round(performance.now() - startedAtRef.current)), 100);
+      timeoutRef.current = setTimeout(() => { if (recorder.state === 'recording') recorder.stop(); }, 15_000);
+    } catch (error) {
+      releaseMicrophone(); setStatus('error');
+      setMessage(error.name === 'NotAllowedError' ? 'Microphone access is needed. Allow it in your browser, then retry.' : 'The microphone is unavailable. Please retry.');
+    }
+  };
+
+  const stopRecording = () => {
+    if (recorderRef.current?.state === 'recording') recorderRef.current.stop();
+  };
+  const busy = status === 'loading'; const isRecording = status === 'recording';
+  const label = isRecording ? 'Stop recording' : busy ? 'Checking…' : (status === 'error' || status === 'unusable') ? 'Try again' : 'Start recording';
+  const smallButton = { border: 'none', borderRadius: '999px', padding: '10px 14px', font: 'inherit', fontWeight: 800, cursor: 'pointer', background: '#DCE7DA', color: '#333F38' };
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+      {(status === 'idle' || status === 'recording' || status === 'error' || status === 'unusable') && <button style={{ ...styles.micBtnStyle, opacity: busy ? .65 : 1 }} disabled={busy} onClick={isRecording ? stopRecording : startRecording} aria-label={label}>
+        {isRecording && <div style={styles.micWaveWrapStyle}>{[0,1,2,3,4,5].map(i => <div key={i} style={{ width: '5px', height: '28px', borderRadius: '3px', background: '#333F38', transformOrigin: 'center', animation: `rl-wave .55s ${i * .08}s ease-in-out infinite` }} />)}</div>}
+        <span style={styles.micLabelStyle}>{label}</span>
+        {isRecording && <span style={styles.micLabelStyle}>{(elapsedMs / 1000).toFixed(1)}s</span>}
+      </button>}
+      {status === 'preview' && <div style={{ display: 'grid', gap: '8px' }}>
+        <audio src={recordingUrl} controls aria-label="Preview your recording" />
+        <div style={{ display: 'flex', gap: '8px' }}><button style={smallButton} onClick={discard}>Discard</button><button style={{ ...smallButton, background: '#6F9E7A', color: 'white' }} onClick={submitAudio}>Check my reading</button></div>
+      </div>}
+      {busy && <div role="status" aria-live="polite" style={{ fontWeight: 800 }}>Listening carefully…</div>}
+      {(message || assessment) && (
+        <div role={message ? 'alert' : 'status'} style={{ maxWidth: '260px', textAlign: 'left', fontSize: '13px', fontWeight: 800, color: message ? '#9B4A3F' : '#333F38' }}>
+          {message || <><div style={{ fontSize: '17px' }}>{assessment.feedback.childMessage}</div>{assessment.feedback.retryTip && <div style={{ marginTop: '4px', color: '#8AA090' }}>{assessment.feedback.retryTip}</div>}<button style={{ ...smallButton, marginTop: '8px' }} onClick={discard}>Try again</button><details style={{ marginTop: '8px', fontWeight: 700 }}><summary>Grown-up details</summary><div>{assessment.feedback.parentMessage}</div><div>Transcript match: {assessment.scores.transcriptMatch}/100 · Overall: {assessment.scores.overall}/100</div></details></>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 class ReadingLesson extends React.Component {
   constructor(props) {
     super(props);
@@ -43,7 +153,7 @@ class ReadingLesson extends React.Component {
       { type: 'word', word: 'cat' },
       { type: 'word', word: 'sun' },
       { type: 'word', word: 'map' },
-      { type: 'sentence', text: 'The cat sat.' }
+      { type: 'sentence', text: 'The cat sat.', targetWord: 'cat' }
     ];
   }
 
@@ -78,10 +188,14 @@ class ReadingLesson extends React.Component {
     this.setState({ pos: Math.min(1, (i + 1) / n), blended: this.state.blended || i >= n - 1 });
   };
 
-  onPlay = () => {
+  onPlay = (slow = false) => {
     if (this.state.playing) return;
+    const current = this.steps[this.state.stepIndex];
+    const referenceText = current.type === 'word' ? current.word : current.text;
+    const audio = new Audio(`/api/pronunciation/reference?text=${encodeURIComponent(referenceText)}&speed=${slow ? 'slow' : 'normal'}`);
+    audio.play().catch(() => this.setState({ playing: false }));
     const n = this.curUnits().length;
-    const mult = this.state.speed === 'Slow' ? 600 : this.state.speed === 'Faster' ? 240 : 400;
+    const mult = slow || this.state.speed === 'Slow' ? 600 : this.state.speed === 'Faster' ? 240 : 400;
     const dur = Math.max(1100, n * mult);
     this.setState({ playing: true, playPos: 0 });
     const start = performance.now();
@@ -94,14 +208,10 @@ class ReadingLesson extends React.Component {
     this._raf = requestAnimationFrame(step);
   };
 
-  onSay = () => {
-    if (this.state.recording) return;
-    this.setState({ recording: true, cheer: false });
-    clearTimeout(this._t); clearTimeout(this._t2);
-    this._t = setTimeout(() => {
-      this.setState({ recording: false, said: true, cheer: true });
-      this._t2 = setTimeout(() => this.setState({ cheer: false }), 1600);
-    }, 2000);
+  onAssessed = () => {
+    this.setState({ recording: false, said: true, cheer: true });
+    clearTimeout(this._t2);
+    this._t2 = setTimeout(() => this.setState({ cheer: false }), 1600);
   };
 
   resetStep() { this.setState({ pos: 0, playPos: 0, playing: false, blended: false, said: false, cheer: false }); }
@@ -161,7 +271,7 @@ class ReadingLesson extends React.Component {
           minWidth: isWord ? 'clamp(64px,13vw,96px)' : 'auto', height: isWord ? 'clamp(90px,17vw,120px)' : 'clamp(74px,12vw,100px)',
           display: 'flex', alignItems: 'center', justifyContent: 'center',
           fontFamily: t.font, fontSize: isWord ? 'clamp(50px,10vw,80px)' : 'clamp(30px,5vw,48px)', fontWeight: 800, lineHeight: 1,
-          borderRadius: '16px', background: lit ? t.letterActiveBg : t.letterBg, color: lit ? t.letterActiveText : t.letterText,
+          borderRadius: '16px', background: !isWord && cur.targetWord && ch.replace(/[^a-z]/gi, '').toLowerCase() === cur.targetWord.toLowerCase() ? t.accent2 : lit ? t.letterActiveBg : t.letterBg, color: lit ? t.letterActiveText : t.letterText,
           cursor: isWord ? 'default' : 'pointer',
           transform: active ? 'translateY(-10px) scale(1.06)' : 'none', boxShadow: active ? t.hard : 'none',
           transition: 'transform .13s cubic-bezier(.3,1.4,.5,1), background .12s, color .12s'
@@ -210,7 +320,6 @@ class ReadingLesson extends React.Component {
 
     const isHome = st.screen === 'home', isPlay = st.screen === 'play', isDone = st.screen === 'done', isGrownup = st.screen === 'grownup';
     const gzUnlocked = !st.gzLocked;
-    const micLabel = st.recording ? 'Listening…' : 'Tap & say it';
 
     const promptText = blended
       ? (isWord ? 'Great blending — now hear the whole word!' : 'You read it — hear the whole sentence!')
@@ -313,12 +422,13 @@ class ReadingLesson extends React.Component {
                   <div style={S.slideHintStyle}>{slideHint}</div>
                 </div>
 
-                <button style={S.playBtnStyle} onClick={this.onPlay}>
-                  <div style={S.waveWrapStyle}>
-                    {waveBars.map((w, i) => <div key={i} style={w.style}></div>)}
-                  </div>
-                  <span>{playLabel}</span>
-                </button>
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button style={S.playBtnStyle} onClick={() => this.onPlay(false)} aria-label="Play reference pronunciation">
+                    <div style={S.waveWrapStyle}>{waveBars.map((w, i) => <div key={i} style={w.style}></div>)}</div>
+                    <span>{playLabel}</span>
+                  </button>
+                  <button style={{ ...S.playBtnStyle, background: t.accent2 }} onClick={() => this.onPlay(true)} aria-label="Play reference pronunciation slowly">Slow replay</button>
+                </div>
               </div>
 
               <div style={S.sayPanelStyle}>
@@ -327,14 +437,13 @@ class ReadingLesson extends React.Component {
                   <div style={S.sayHeadStyle}>{sayHead}</div>
                 </div>
                 <div style={S.sayActionsStyle}>
-                  <button style={S.micBtnStyle} onClick={this.onSay}>
-                    {st.recording && (
-                      <div style={S.micWaveWrapStyle}>
-                        {micWave.map((m, i) => <div key={i} style={m.style}></div>)}
-                      </div>
-                    )}
-                    <span style={S.micLabelStyle}>{micLabel}</span>
-                  </button>
+                  <PronunciationRecorder
+                    expectedText={isWord ? cur.word : cur.text}
+                    exerciseType={isWord ? 'word' : 'sentence'}
+                    targetWord={cur.targetWord || ''}
+                    styles={S}
+                    onAssessed={this.onAssessed}
+                  />
                   <button style={S.nextBtnStyle} onClick={this.next}>{nextLabel}</button>
                 </div>
               </div>
