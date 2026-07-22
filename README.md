@@ -40,3 +40,4 @@ These are intentional stand-ins in the source design, left as-is:
   2 seconds, then cheers. Wire up real speech recognition to score the child's
   reading.
 # reading-stars
+# reading-stars
