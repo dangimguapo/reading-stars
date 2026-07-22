@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reading Lesson</title>
+
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
+
+<style>
+  body { margin: 0; }
+  a { color: #6F9E7A; }
+  a:hover { color: #5a8465; }
+  @keyframes rl-wave  { 0%,100% { transform: scaleY(0.35); } 50% { transform: scaleY(1); } }
+  @keyframes rl-pulse { 0%,100% { transform: scale(1); }    50% { transform: scale(1.06); } }
+  @keyframes rl-pop   { 0% { transform: scale(0.4); opacity:0; } 60% { transform: scale(1.12); } 100% { transform: scale(1); opacity:1; } }
+  @keyframes rl-float { 0% { transform: translateY(0) rotate(-3deg); } 50% { transform: translateY(-9px) rotate(3deg); } 100% { transform: translateY(0) rotate(-3deg); } }
+  @keyframes rl-rise  { 0% { transform: translateY(16px); opacity:0; } 100% { transform: translateY(0); opacity:1; } }
+</style>
+
+<!-- React + Babel from CDN so this file runs by simply opening it in a browser -->
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+<div id="root"></div>
+
+<script type="text/babel">
+class ReadingLesson extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = {
+      screen: 'home', stepIndex: 0,
+      pos: 0, playPos: 0, playing: false, dragging: false, blended: false, said: false, cheer: false, recording: false,
+      gzLocked: true, holdPct: 0,
+      voice: 'Fern', speed: 'Just right', letterCase: 'lowercase'
+    };
+    this.trackRef = React.createRef();
+    this.steps = [
+      { type: 'word', word: 'cat' },
+      { type: 'word', word: 'sun' },
+      { type: 'word', word: 'map' },
+      { type: 'sentence', text: 'The cat sat.' }
+    ];
+  }
+
+  componentWillUnmount() {
+    cancelAnimationFrame(this._raf);
+    clearTimeout(this._t); clearTimeout(this._t2); clearInterval(this._hold);
+  }
+
+  curUnits() {
+    const s = this.steps[this.state.stepIndex];
+    if (!s) return [];
+    return s.type === 'word' ? s.word.split('') : s.text.trim().split(/\s+/);
+  }
+
+  applyPos(e) {
+    const el = this.trackRef.current; if (!el) return;
+    const r = el.getBoundingClientRect();
+    let f = (e.clientX - r.left) / r.width; f = Math.max(0, Math.min(1, f));
+    this.setState({ pos: f, blended: this.state.blended || f >= 0.985 });
+  }
+
+  onDown = (e) => {
+    e.preventDefault();
+    try { this.trackRef.current.setPointerCapture(e.pointerId); } catch (_) {}
+    this.setState({ dragging: true, playing: false });
+    this.applyPos(e);
+  };
+  onMove = (e) => { if (this.state.dragging) this.applyPos(e); };
+  onUp = (e) => { this.setState({ dragging: false }); if (this.state.pos > 0.9) this.setState({ blended: true }); };
+  tapUnit = (i) => {
+    const n = this.curUnits().length;
+    this.setState({ pos: Math.min(1, (i + 1) / n), blended: this.state.blended || i >= n - 1 });
+  };
+
+  onPlay = () => {
+    if (this.state.playing) return;
+    const n = this.curUnits().length;
+    const mult = this.state.speed === 'Slow' ? 600 : this.state.speed === 'Faster' ? 240 : 400;
+    const dur = Math.max(1100, n * mult);
+    this.setState({ playing: true, playPos: 0 });
+    const start = performance.now();
+    const step = (now) => {
+      let f = Math.min(1, (now - start) / dur);
+      this.setState({ playPos: f });
+      if (f < 1) { this._raf = requestAnimationFrame(step); }
+      else { this.setState({ playing: false, pos: 1, blended: true }); }
+    };
+    this._raf = requestAnimationFrame(step);
+  };
+
+  onSay = () => {
+    if (this.state.recording) return;
+    this.setState({ recording: true, cheer: false });
+    clearTimeout(this._t); clearTimeout(this._t2);
+    this._t = setTimeout(() => {
+      this.setState({ recording: false, said: true, cheer: true });
+      this._t2 = setTimeout(() => this.setState({ cheer: false }), 1600);
+    }, 2000);
+  };
+
+  resetStep() { this.setState({ pos: 0, playPos: 0, playing: false, blended: false, said: false, cheer: false }); }
+  start = () => { this.setState({ screen: 'play', stepIndex: 0 }); this.resetStep(); };
+  goHome = () => { this.setState({ screen: 'home' }); };
+  next = () => {
+    if (this.state.stepIndex < this.steps.length - 1) { this.setState(s => ({ stepIndex: s.stepIndex + 1 })); this.resetStep(); }
+    else { this.setState({ screen: 'done' }); }
+  };
+  restart = () => { this.setState({ screen: 'play', stepIndex: 0 }); this.resetStep(); };
+
+  openGrownup = () => { this.setState({ screen: 'grownup', gzLocked: true, holdPct: 0 }); };
+  closeGrownup = () => {
+    this.setState({ screen: this.state.stepIndex > 0 || this.state.blended ? 'play' : 'home', gzLocked: true, holdPct: 0 });
+    clearInterval(this._hold);
+  };
+  holdStart = () => {
+    clearInterval(this._hold);
+    const t0 = performance.now();
+    this._hold = setInterval(() => {
+      const p = Math.min(1, (performance.now() - t0) / 1100);
+      this.setState({ holdPct: p });
+      if (p >= 1) { clearInterval(this._hold); this.setState({ gzLocked: false }); }
+    }, 30);
+  };
+  holdEnd = () => { clearInterval(this._hold); if (this.state.gzLocked) this.setState({ holdPct: 0 }); };
+  pickVoice = (v) => this.setState({ voice: v });
+  pickSpeed = (s) => this.setState({ speed: s });
+  pickCase = (c) => this.setState({ letterCase: c });
+
+  render() {
+    const t = {
+      font: "'Nunito', system-ui, sans-serif", bg: '#F1F4EC', panel: '#FFFFFF',
+      text: '#333F38', sub: '#8AA090', accent: '#6F9E7A', accent2: '#E8A15E',
+      track: '#DCE7DA', trackFill: '#B6D2BC', thumb: '#6F9E7A', thumbGrip: '#FFFFFF',
+      letterBg: '#EAF0E6', letterActiveBg: '#6F9E7A', letterText: '#A6BBA9', letterActiveText: '#FFFFFF',
+      radius: 28, shadow: '0 26px 60px -36px rgba(60,90,70,.6)', hard: '0 8px 0 -2px rgba(90,130,100,.32)',
+      mascotBg: '#E8A15E'
+    };
+
+    const st = this.state;
+    const cur = this.steps[st.stepIndex] || this.steps[0];
+    const rawUnits = this.curUnits();
+    const isWord = cur.type === 'word';
+    const n = rawUnits.length || 1;
+    const hf = st.playing ? st.playPos : st.pos;
+    const casing = (s) => st.letterCase === 'UPPERCASE' ? s.toUpperCase() : s.toLowerCase();
+
+    const units = rawUnits.map((ch, i) => {
+      const lit = hf * n > i + 0.12;
+      const active = Math.floor(hf * n) === i && hf > 0.001;
+      return {
+        ch: isWord ? casing(ch) : ch, i,
+        onTap: () => this.tapUnit(i),
+        style: {
+          padding: isWord ? '0' : '0 clamp(10px,1.6vw,18px)',
+          minWidth: isWord ? 'clamp(64px,13vw,96px)' : 'auto', height: isWord ? 'clamp(90px,17vw,120px)' : 'clamp(74px,12vw,100px)',
+          display: 'flex', alignItems: 'center', justifyContent: 'center',
+          fontFamily: t.font, fontSize: isWord ? 'clamp(50px,10vw,80px)' : 'clamp(30px,5vw,48px)', fontWeight: 800, lineHeight: 1,
+          borderRadius: '16px', background: lit ? t.letterActiveBg : t.letterBg, color: lit ? t.letterActiveText : t.letterText,
+          cursor: isWord ? 'default' : 'pointer',
+          transform: active ? 'translateY(-10px) scale(1.06)' : 'none', boxShadow: active ? t.hard : 'none',
+          transition: 'transform .13s cubic-bezier(.3,1.4,.5,1), background .12s, color .12s'
+        }
+      };
+    });
+
+    const dots = this.steps.map((s, i) => ({
+      style: {
+        width: i === st.stepIndex ? '26px' : '12px', height: '12px', borderRadius: '6px',
+        background: i < st.stepIndex ? t.accent2 : i === st.stepIndex ? t.accent : t.track, transition: 'all .25s'
+      }
+    }));
+    const waveBars = [0, 1, 2, 3, 4].map(i => ({
+      style: {
+        width: '6px', height: '26px', borderRadius: '3px', background: t.thumbGrip,
+        transformOrigin: 'center', animation: st.playing ? `rl-wave .5s ${i * 0.09}s ease-in-out infinite` : 'none',
+        transform: st.playing ? 'none' : 'scaleY(0.4)', opacity: .95
+      }
+    }));
+    const micWave = [0, 1, 2, 3, 4, 5].map(i => ({
+      style: {
+        width: 'clamp(4px,0.7vw,6px)', height: 'clamp(22px,3vw,30px)', borderRadius: '3px', background: t.text,
+        transformOrigin: 'center', animation: `rl-wave .55s ${i * 0.08}s ease-in-out infinite`
+      }
+    }));
+    const stars = [0, 1, 2].map(i => ({
+      style: {
+        width: 'clamp(34px,5vw,46px)', height: 'clamp(34px,5vw,46px)', background: t.accent2,
+        clipPath: 'polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)',
+        animation: `rl-pop .5s ${i * 0.12}s ease both`
+      }
+    }));
+
+    const thumbLeft = (hf * 100).toFixed(2) + '%';
+    const blended = st.blended;
+
+    const chip = (active) => ({
+      padding: '10px 18px', borderRadius: '999px', border: '2px solid ' + (active ? t.accent : t.track),
+      background: active ? t.accent : t.panel, color: active ? t.panel : t.text, fontFamily: t.font, fontWeight: 800,
+      fontSize: '15px', cursor: 'pointer', transition: 'all .15s'
+    });
+    const voices = ['Fern', 'Milo', 'Rosa'].map(v => ({ name: v, onPick: () => this.pickVoice(v), style: chip(st.voice === v) }));
+    const speeds = ['Slow', 'Just right', 'Faster'].map(s => ({ name: s, onPick: () => this.pickSpeed(s), style: chip(st.speed === s) }));
+    const cases = ['lowercase', 'UPPERCASE'].map(c => ({ name: c, onPick: () => this.pickCase(c), style: chip(st.letterCase === c) }));
+
+    const isHome = st.screen === 'home', isPlay = st.screen === 'play', isDone = st.screen === 'done', isGrownup = st.screen === 'grownup';
+    const gzUnlocked = !st.gzLocked;
+    const micLabel = st.recording ? 'Listening…' : 'Tap & say it';
+
+    const promptText = blended
+      ? (isWord ? 'Great blending — now hear the whole word!' : 'You read it — hear the whole sentence!')
+      : (isWord ? 'Slide your finger to blend the sounds' : 'Slide to read — or tap a word to hear it');
+    const slideHint = (st.dragging || hf > 0) ? '' : 'slide  →';
+    const playLabel = st.playing ? 'listening…' : (isWord ? 'Hear the word' : 'Hear the sentence');
+    const sayHead = isWord ? ('Now you say  “' + casing(cur.word) + '”') : 'Now you read the sentence!';
+    const nextLabel = st.stepIndex < this.steps.length - 1 ? 'Next  ›' : 'Finish  ›';
+    const cheerText = 'Nice reading!';
+
+    const S = {
+      rootStyle: { minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: t.bg, padding: 'clamp(16px,3vw,40px)', boxSizing: 'border-box', fontFamily: t.font },
+      frameStyle: { position: 'relative', width: 'min(100%,1180px)', minHeight: 'min(760px,88vh)', background: t.panel, borderRadius: t.radius + 'px', boxShadow: t.shadow, overflow: 'hidden', display: 'flex' },
+      screenStyle: { flex: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(16px,2.6vw,26px)', padding: 'clamp(26px,4vw,56px)', textAlign: 'center', animation: 'rl-rise .35s ease both' },
+      homeMascotStyle: { width: 'clamp(120px,20vw,180px)', height: 'clamp(120px,20vw,180px)', borderRadius: '50%', background: `repeating-linear-gradient(45deg, ${t.mascotBg}, ${t.mascotBg} 12px, ${t.panel} 12px, ${t.panel} 24px)`, border: `4px solid ${t.mascotBg}`, display: 'flex', alignItems: 'center', justifyContent: 'center', animation: 'rl-float 3s ease-in-out infinite' },
+      mascotTextStyle: { fontFamily: 'ui-monospace,Menlo,monospace', fontSize: '11px', fontWeight: 700, color: t.text, background: t.panel, padding: '3px 7px', borderRadius: '5px' },
+      homeTitleStyle: { fontSize: 'clamp(32px,5vw,52px)', fontWeight: 900, color: t.text, margin: 0 },
+      homeSubStyle: { fontSize: 'clamp(16px,2.2vw,22px)', fontWeight: 700, color: t.sub, maxWidth: '22ch' },
+      primaryBtnStyle: { padding: 'clamp(16px,2vw,20px) clamp(40px,5vw,60px)', background: t.accent, color: t.panel, border: 'none', borderRadius: '999px', fontFamily: t.font, fontSize: 'clamp(20px,2.6vw,26px)', fontWeight: 800, cursor: 'pointer', boxShadow: t.hard },
+      grownupLinkStyle: { background: 'none', border: 'none', color: t.sub, fontFamily: t.font, fontWeight: 800, fontSize: '15px', cursor: 'pointer', textDecoration: 'underline', marginTop: '4px' },
+      topBarStyle: { position: 'absolute', top: 0, left: 0, right: 0, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: 'clamp(18px,2.6vw,28px)' },
+      backBtnStyle: { width: 'clamp(48px,6vw,58px)', height: 'clamp(48px,6vw,58px)', borderRadius: '50%', border: 'none', background: t.letterBg, color: t.accent, fontSize: '28px', fontWeight: 900, cursor: 'pointer', lineHeight: 1 },
+      dotsWrapStyle: { display: 'flex', gap: '8px' },
+      gearBtnStyle: { padding: 0, border: 'none', background: 'none', cursor: 'pointer' },
+      mascotMiniStyle: { width: 'clamp(48px,6vw,58px)', height: 'clamp(48px,6vw,58px)', borderRadius: '50%', background: `repeating-linear-gradient(45deg, ${t.mascotBg}, ${t.mascotBg} 7px, ${t.panel} 7px, ${t.panel} 14px)`, border: `3px solid ${t.mascotBg}`, display: 'flex', alignItems: 'center', justifyContent: 'center' },
+      playScreenStyle: { flex: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(16px,2.4vw,28px)', padding: 'clamp(88px,11vw,120px) clamp(26px,4vw,56px) clamp(24px,3.5vw,44px)', boxSizing: 'border-box', animation: 'rl-rise .35s ease both' },
+      stageStyle: { flex: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(20px,3vw,34px)', width: '100%' },
+      promptStyle: { fontSize: 'clamp(17px,2.3vw,24px)', fontWeight: 800, color: t.sub, textAlign: 'center' },
+      wordAreaStyle: { width: 'min(100%,620px)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'clamp(16px,2.2vw,24px)' },
+      unitRowStyle: { display: 'flex', gap: 'clamp(8px,1.6vw,16px)', justifyContent: 'center', flexWrap: 'wrap' },
+      trackStyle: { position: 'relative', width: isWord ? `min(100%, ${n * 140}px)` : 'min(100%, 560px)', height: 'clamp(28px,3.4vw,36px)', borderRadius: '999px', background: t.track, cursor: 'grab', touchAction: 'none' },
+      fillStyle: { position: 'absolute', left: 0, top: 0, height: '100%', width: thumbLeft, background: t.trackFill, borderRadius: '999px', transition: st.dragging ? 'none' : 'width .1s' },
+      thumbStyle: { position: 'absolute', top: '50%', left: thumbLeft, width: 'clamp(54px,7vw,66px)', height: 'clamp(54px,7vw,66px)', borderRadius: '50%', transform: 'translate(-50%,-50%)', background: t.thumb, border: `4px solid ${t.panel}`, boxShadow: '0 8px 18px -6px rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: st.dragging ? 'none' : 'left .1s', touchAction: 'none' },
+      thumbGripStyle: { width: '40%', height: '8px', borderRadius: '4px', background: t.thumbGrip, opacity: .9 },
+      slideHintStyle: { fontSize: 'clamp(12px,1.5vw,15px)', fontWeight: 800, color: t.sub, letterSpacing: '.14em', textTransform: 'uppercase', minHeight: '1em' },
+      playBtnStyle: { display: 'flex', alignItems: 'center', gap: '14px', padding: 'clamp(13px,1.7vw,17px) clamp(24px,3vw,34px)', background: t.accent, color: t.panel, border: 'none', borderRadius: '999px', cursor: 'pointer', fontFamily: t.font, fontSize: 'clamp(17px,2.1vw,21px)', fontWeight: 800, boxShadow: t.hard },
+      waveWrapStyle: { display: 'flex', alignItems: 'center', gap: '4px', height: '28px' },
+      sayPanelStyle: { flex: 'none', width: '100%', boxSizing: 'border-box', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 'clamp(14px,2vw,24px)', flexWrap: 'wrap', padding: 'clamp(16px,2.2vw,24px) clamp(20px,2.8vw,32px)', background: t.bg, borderRadius: '20px', boxShadow: blended ? t.hard : 'none', opacity: blended ? 1 : 0.4, transform: blended ? 'translateY(0)' : 'translateY(10px)', pointerEvents: blended ? 'auto' : 'none', transition: 'all .35s cubic-bezier(.3,1.2,.5,1)' },
+      sayTextWrapStyle: { display: 'flex', flexDirection: 'column', gap: '4px', textAlign: 'left', minWidth: '160px' },
+      sayKickerStyle: { fontSize: '13px', fontWeight: 900, letterSpacing: '.16em', color: t.accent2 },
+      sayHeadStyle: { fontSize: 'clamp(18px,2.4vw,26px)', fontWeight: 900, color: t.text },
+      sayActionsStyle: { display: 'flex', alignItems: 'center', gap: 'clamp(12px,1.8vw,20px)' },
+      micBtnStyle: { display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', gap: '4px', flex: 'none', width: 'clamp(88px,11vw,110px)', height: 'clamp(88px,11vw,110px)', borderRadius: '50%', background: t.accent2, color: t.text, border: 'none', cursor: 'pointer', fontFamily: t.font, fontWeight: 800, boxShadow: t.hard, animation: blended && !st.said && !st.recording ? 'rl-pulse 1.4s ease-in-out infinite' : 'none' },
+      micWaveWrapStyle: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 'clamp(3px,0.5vw,5px)', height: 'clamp(34px,4.5vw,44px)' },
+      micLabelStyle: { fontSize: 'clamp(11px,1.4vw,14px)' },
+      nextBtnStyle: { padding: 'clamp(16px,2vw,22px) clamp(26px,3.4vw,40px)', background: t.accent, color: t.panel, border: 'none', borderRadius: '999px', fontFamily: t.font, fontSize: 'clamp(18px,2.2vw,22px)', fontWeight: 800, cursor: 'pointer', boxShadow: t.hard },
+      starsRowStyle: { display: 'flex', gap: 'clamp(10px,1.6vw,18px)' },
+      gzTitleStyle: { fontSize: 'clamp(26px,3.4vw,38px)', fontWeight: 900, color: t.text },
+      gzGateWrapStyle: { display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '22px' },
+      gzGateHintStyle: { fontSize: 'clamp(15px,2vw,19px)', fontWeight: 700, color: t.sub },
+      gzHoldBtnStyle: { position: 'relative', width: 'clamp(120px,16vw,150px)', height: 'clamp(120px,16vw,150px)', borderRadius: '50%', border: `3px solid ${t.accent}`, background: t.panel, cursor: 'pointer', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' },
+      gzHoldFillStyle: { position: 'absolute', left: 0, bottom: 0, width: '100%', height: (st.holdPct * 100) + '%', background: t.accent, transition: 'height .05s linear' },
+      gzHoldLabelStyle: { position: 'relative', fontFamily: t.font, fontWeight: 900, fontSize: 'clamp(18px,2.4vw,24px)', color: st.holdPct > 0.5 ? t.panel : t.accent },
+      gzBackLinkStyle: { background: 'none', border: 'none', color: t.sub, fontFamily: t.font, fontWeight: 800, fontSize: '15px', cursor: 'pointer', textDecoration: 'underline' },
+      gzPanelStyle: { display: 'flex', flexDirection: 'column', gap: 'clamp(20px,3vw,30px)', width: 'min(100%,540px)', textAlign: 'left', animation: 'rl-rise .3s ease both' },
+      gzRowStyle: { display: 'flex', flexDirection: 'column', gap: '10px' },
+      gzLabelStyle: { fontSize: '16px', fontWeight: 900, color: t.text },
+      gzChipsStyle: { display: 'flex', flexWrap: 'wrap', gap: '10px' },
+      gzNoteStyle: { fontSize: '13px', fontWeight: 700, color: t.sub },
+      gzDoneBtnStyle: { marginTop: '6px', padding: '16px 32px', background: t.accent, color: t.panel, border: 'none', borderRadius: '999px', fontFamily: t.font, fontSize: '19px', fontWeight: 800, cursor: 'pointer', boxShadow: t.hard, alignSelf: 'flex-start' },
+      cheerStyle: { position: 'absolute', top: 'clamp(80px,11vw,110px)', left: '50%', transform: 'translateX(-50%)', padding: '12px 28px', background: t.accent2, color: t.panel, borderRadius: '999px', fontSize: 'clamp(18px,2.4vw,24px)', fontWeight: 900, boxShadow: t.hard, display: st.cheer ? 'block' : 'none', animation: 'rl-pop .4s ease both', pointerEvents: 'none', zIndex: 5 }
+    };
+
+    return (
+      <div style={S.rootStyle}>
+        <div style={S.frameStyle}>
+
+          {isHome && (
+            <div style={S.screenStyle}>
+              <div style={S.homeMascotStyle}><span style={S.mascotTextStyle}>mascot</span></div>
+              <div style={S.homeTitleStyle}>Let’s read together!</div>
+              <div style={S.homeSubStyle}>Slide to blend the sounds, listen, then say it out loud.</div>
+              <button style={S.primaryBtnStyle} onClick={this.start}>Start reading</button>
+              <button style={S.grownupLinkStyle} onClick={this.openGrownup}>For grown-ups</button>
+            </div>
+          )}
+
+          {isPlay && (
+            <div style={S.playScreenStyle}>
+              <div style={S.topBarStyle}>
+                <button style={S.backBtnStyle} onClick={this.goHome}>‹</button>
+                <div style={S.dotsWrapStyle}>
+                  {dots.map((d, i) => <div key={i} style={d.style}></div>)}
+                </div>
+                <button style={S.gearBtnStyle} onClick={this.openGrownup}>
+                  <div style={S.mascotMiniStyle}><span style={S.mascotTextStyle}>mascot</span></div>
+                </button>
+              </div>
+
+              <div style={S.stageStyle}>
+                <div style={S.promptStyle}>{promptText}</div>
+                <div style={S.wordAreaStyle}>
+                  <div style={S.unitRowStyle}>
+                    {units.map((u, i) => <div key={i} style={u.style} onClick={u.onTap}>{u.ch}</div>)}
+                  </div>
+                  <div style={S.trackStyle} ref={this.trackRef} onPointerDown={this.onDown} onPointerMove={this.onMove} onPointerUp={this.onUp}>
+                    <div style={S.fillStyle}></div>
+                    <div style={S.thumbStyle}><div style={S.thumbGripStyle}></div></div>
+                  </div>
+                  <div style={S.slideHintStyle}>{slideHint}</div>
+                </div>
+
+                <button style={S.playBtnStyle} onClick={this.onPlay}>
+                  <div style={S.waveWrapStyle}>
+                    {waveBars.map((w, i) => <div key={i} style={w.style}></div>)}
+                  </div>
+                  <span>{playLabel}</span>
+                </button>
+              </div>
+
+              <div style={S.sayPanelStyle}>
+                <div style={S.sayTextWrapStyle}>
+                  <div style={S.sayKickerStyle}>YOUR TURN</div>
+                  <div style={S.sayHeadStyle}>{sayHead}</div>
+                </div>
+                <div style={S.sayActionsStyle}>
+                  <button style={S.micBtnStyle} onClick={this.onSay}>
+                    {st.recording && (
+                      <div style={S.micWaveWrapStyle}>
+                        {micWave.map((m, i) => <div key={i} style={m.style}></div>)}
+                      </div>
+                    )}
+                    <span style={S.micLabelStyle}>{micLabel}</span>
+                  </button>
+                  <button style={S.nextBtnStyle} onClick={this.next}>{nextLabel}</button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {isDone && (
+            <div style={S.screenStyle}>
+              <div style={S.homeMascotStyle}><span style={S.mascotTextStyle}>mascot</span></div>
+              <div style={S.starsRowStyle}>
+                {stars.map((s, i) => <div key={i} style={s.style}></div>)}
+              </div>
+              <div style={S.homeTitleStyle}>You did it!</div>
+              <div style={S.homeSubStyle}>You blended 3 words and read a whole sentence.</div>
+              <button style={S.primaryBtnStyle} onClick={this.restart}>Read again</button>
+            </div>
+          )}
+
+          {isGrownup && (
+            <div style={S.screenStyle}>
+              <div style={S.gzTitleStyle}>Grown-up zone</div>
+
+              {st.gzLocked && (
+                <div style={S.gzGateWrapStyle}>
+                  <div style={S.gzGateHintStyle}>Press and hold the button to enter</div>
+                  <button style={S.gzHoldBtnStyle} onPointerDown={this.holdStart} onPointerUp={this.holdEnd} onPointerLeave={this.holdEnd}>
+                    <div style={S.gzHoldFillStyle}></div>
+                    <span style={S.gzHoldLabelStyle}>Hold</span>
+                  </button>
+                  <button style={S.gzBackLinkStyle} onClick={this.closeGrownup}>Back to reading</button>
+                </div>
+              )}
+
+              {gzUnlocked && (
+                <div style={S.gzPanelStyle}>
+                  <div style={S.gzRowStyle}>
+                    <div style={S.gzLabelStyle}>Reading voice</div>
+                    <div style={S.gzChipsStyle}>
+                      {voices.map((v, i) => <button key={i} style={v.style} onClick={v.onPick}>{v.name}</button>)}
+                    </div>
+                    <div style={S.gzNoteStyle}>Voices provided by ElevenLabs · connect your API key to enable playback</div>
+                  </div>
+                  <div style={S.gzRowStyle}>
+                    <div style={S.gzLabelStyle}>Blending speed</div>
+                    <div style={S.gzChipsStyle}>
+                      {speeds.map((s, i) => <button key={i} style={s.style} onClick={s.onPick}>{s.name}</button>)}
+                    </div>
+                  </div>
+                  <div style={S.gzRowStyle}>
+                    <div style={S.gzLabelStyle}>Letter case</div>
+                    <div style={S.gzChipsStyle}>
+                      {cases.map((c, i) => <button key={i} style={c.style} onClick={c.onPick}>{c.name}</button>)}
+                    </div>
+                  </div>
+                  <button style={S.gzDoneBtnStyle} onClick={this.closeGrownup}>Done — back to reading</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div style={S.cheerStyle}>{cheerText}</div>
+        </div>
+      </div>
+    );
+  }
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<ReadingLesson />);
+</script>
+</body>
+</html>
