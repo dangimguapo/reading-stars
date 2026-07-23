@@ -24,7 +24,7 @@
 <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
-<script src="/lessons.js"></script>
+<script src="./lessons.js"></script>
 </head>
 <body>
 <div id="root"></div>
@@ -449,6 +449,11 @@ class ReadingLesson extends React.Component {
                 <button style={S.gzBackLinkStyle} onClick={() => this.setState({ screen: 'home' })}>‹ Back home</button>
                 <div style={{ ...S.homeTitleStyle, marginTop: '14px' }}>Choose your reading level</div>
                 <div style={{ ...S.homeSubStyle, maxWidth: 'none', marginTop: '6px' }}>Each level adds new sound patterns and bigger words.</div>
+                {this.catalog.length === 0 && (
+                  <div role="alert" style={{ marginTop: '24px', padding: '20px', borderRadius: '18px', background: '#FFF1E3', color: t.text, fontWeight: 800 }}>
+                    The lesson library could not load. Refresh the page, or start the app with <code>npm start</code>.
+                  </div>
+                )}
                 <div role="tablist" aria-label="Reading levels" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', margin: '24px 0' }}>
                   {this.catalog.map((grade) => {
                     const active = grade.id === selectedGrade?.id;
