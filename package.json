@@ -2,7 +2,7 @@
   "name": "reading-stars",
   "version": "0.1.0",
   "private": true,
-  "description": "A phonics reading app with server-side Azure pronunciation assessment.",
+  "description": "A progressive phonics reading app with server-side pronunciation assessment.",
   "scripts": {
     "start": "node server.js",
     "test": "node --test",

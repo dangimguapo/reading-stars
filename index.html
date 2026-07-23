@@ -24,6 +24,7 @@
 <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
 <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="/lessons.js"></script>
 </head>
 <body>
 <div id="root"></div>
@@ -139,22 +140,41 @@ function PronunciationRecorder({ expectedText, exerciseType, targetWord, styles,
   );
 }
 
+function SentenceToken({ token, soundMap, letterCase }) {
+  const clean = token.replace(/[^a-z]/gi, '').toLowerCase();
+  const punctuation = token.slice(token.replace(/[.!?,;:]+$/, '').length);
+  const groups = soundMap?.[clean];
+  const applyCase = (value) => letterCase === 'UPPERCASE' ? value.toUpperCase() : value.toLowerCase();
+  if (!groups) return <>{letterCase === 'UPPERCASE' ? token.toUpperCase() : token}</>;
+  return <>
+    {groups.map((group, index) => {
+      const text = Array.isArray(group) ? group[0] : group;
+      const teamed = text.length > 1;
+      return <span key={index} title={teamed ? (Array.isArray(group) ? group[1] : 'Letters work together to make one sound') : ''} style={teamed ? {
+        display: 'inline-block', padding: '2px 4px', margin: '0 1px', borderRadius: '7px',
+        background: '#F8D7B5', boxShadow: 'inset 0 -3px 0 #E8A15E'
+      } : {}}>{applyCase(text)}</span>;
+    })}
+    {punctuation}
+  </>;
+}
+
 class ReadingLesson extends React.Component {
   constructor(props) {
     super(props);
+    this.catalog = window.READING_LESSONS || [];
+    const firstGrade = this.catalog[0];
+    const firstLesson = firstGrade?.lessons?.[0];
     this.state = {
       screen: 'home', stepIndex: 0,
+      selectedGradeId: firstGrade?.id || '',
+      selectedLessonId: firstLesson?.id || '',
       pos: 0, playPos: 0, playing: false, dragging: false, blended: false, said: false, cheer: false, recording: false,
       gzLocked: true, holdPct: 0,
       voice: 'Fern', speed: 'Just right', letterCase: 'lowercase'
     };
     this.trackRef = React.createRef();
-    this.steps = [
-      { type: 'word', word: 'cat' },
-      { type: 'word', word: 'sun' },
-      { type: 'word', word: 'map' },
-      { type: 'sentence', text: 'The cat sat.', targetWord: 'cat' }
-    ];
+    this.steps = firstLesson?.steps || [];
   }
 
   componentWillUnmount() {
@@ -165,7 +185,7 @@ class ReadingLesson extends React.Component {
   curUnits() {
     const s = this.steps[this.state.stepIndex];
     if (!s) return [];
-    return s.type === 'word' ? s.word.split('') : s.text.trim().split(/\s+/);
+    return s.type === 'word' ? s.soundUnits : s.text.trim().split(/\s+/);
   }
 
   applyPos(e) {
@@ -215,13 +235,23 @@ class ReadingLesson extends React.Component {
   };
 
   resetStep() { this.setState({ pos: 0, playPos: 0, playing: false, blended: false, said: false, cheer: false }); }
-  start = () => { this.setState({ screen: 'play', stepIndex: 0 }); this.resetStep(); };
-  goHome = () => { this.setState({ screen: 'home' }); };
+  start = () => { this.setState({ screen: 'catalog' }); };
+  goHome = () => { this.setState({ screen: 'catalog' }); };
+  selectGrade = (gradeId) => {
+    const grade = this.catalog.find((item) => item.id === gradeId);
+    this.setState({ selectedGradeId: gradeId, selectedLessonId: grade?.lessons?.[0]?.id || '' });
+  };
+  chooseLesson = (grade, lesson) => {
+    this.steps = lesson.steps;
+    this.setState({ screen: 'play', selectedGradeId: grade.id, selectedLessonId: lesson.id, stepIndex: 0 });
+    this.resetStep();
+  };
   next = () => {
     if (this.state.stepIndex < this.steps.length - 1) { this.setState(s => ({ stepIndex: s.stepIndex + 1 })); this.resetStep(); }
     else { this.setState({ screen: 'done' }); }
   };
   restart = () => { this.setState({ screen: 'play', stepIndex: 0 }); this.resetStep(); };
+  chooseAnotherLesson = () => { this.setState({ screen: 'catalog', stepIndex: 0 }); this.resetStep(); };
 
   openGrownup = () => { this.setState({ screen: 'grownup', gzLocked: true, holdPct: 0 }); };
   closeGrownup = () => {
@@ -253,25 +283,36 @@ class ReadingLesson extends React.Component {
     };
 
     const st = this.state;
-    const cur = this.steps[st.stepIndex] || this.steps[0];
+    const selectedGrade = this.catalog.find((grade) => grade.id === st.selectedGradeId) || this.catalog[0];
+    const selectedLesson = selectedGrade?.lessons.find((lesson) => lesson.id === st.selectedLessonId) || selectedGrade?.lessons[0];
+    const cur = this.steps[st.stepIndex] || this.steps[0] || { type: 'word', word: '', soundUnits: [] };
     const rawUnits = this.curUnits();
     const isWord = cur.type === 'word';
     const n = rawUnits.length || 1;
+    const isLongWord = isWord && n >= 8;
     const hf = st.playing ? st.playPos : st.pos;
     const casing = (s) => st.letterCase === 'UPPERCASE' ? s.toUpperCase() : s.toLowerCase();
 
-    const units = rawUnits.map((ch, i) => {
+    const units = rawUnits.map((rawUnit, i) => {
+      const ch = isWord ? rawUnit.text : rawUnit;
+      const soundTeam = isWord && rawUnit.type === 'sound-team';
       const lit = hf * n > i + 0.12;
       const active = Math.floor(hf * n) === i && hf > 0.001;
       return {
-        ch: isWord ? casing(ch) : ch, i,
+        ch: isWord ? casing(ch) : ch, i, soundTeam, lit, label: isWord ? rawUnit.label : null,
         onTap: () => this.tapUnit(i),
         style: {
           padding: isWord ? '0' : '0 clamp(10px,1.6vw,18px)',
-          minWidth: isWord ? 'clamp(64px,13vw,96px)' : 'auto', height: isWord ? 'clamp(90px,17vw,120px)' : 'clamp(74px,12vw,100px)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontFamily: t.font, fontSize: isWord ? 'clamp(50px,10vw,80px)' : 'clamp(30px,5vw,48px)', fontWeight: 800, lineHeight: 1,
-          borderRadius: '16px', background: !isWord && cur.targetWord && ch.replace(/[^a-z]/gi, '').toLowerCase() === cur.targetWord.toLowerCase() ? t.accent2 : lit ? t.letterActiveBg : t.letterBg, color: lit ? t.letterActiveText : t.letterText,
+          minWidth: isWord
+            ? soundTeam
+              ? (isLongWord ? 'clamp(52px,11vw,104px)' : 'clamp(100px,19vw,146px)')
+              : (isLongWord ? 'clamp(26px,7vw,62px)' : 'clamp(64px,13vw,96px)')
+            : 'auto',
+          height: isWord ? (isLongWord ? 'clamp(72px,12vw,96px)' : 'clamp(90px,17vw,120px)') : 'clamp(74px,12vw,100px)',
+          display: 'flex', flexDirection: isWord ? 'column' : 'row', alignItems: 'center', justifyContent: 'center',
+          fontFamily: t.font, fontSize: isWord ? (isLongWord ? 'clamp(28px,6vw,56px)' : 'clamp(50px,10vw,80px)') : 'clamp(30px,5vw,48px)', fontWeight: 800, lineHeight: 1,
+          borderRadius: '16px', border: soundTeam ? `3px solid ${t.accent2}` : '3px solid transparent',
+          background: !isWord && cur.targetWord && ch.replace(/[^a-z]/gi, '').toLowerCase() === cur.targetWord.toLowerCase() ? t.accent2 : lit ? t.letterActiveBg : soundTeam ? '#FFF1E3' : t.letterBg, color: lit ? t.letterActiveText : soundTeam ? t.text : t.letterText,
           cursor: isWord ? 'default' : 'pointer',
           transform: active ? 'translateY(-10px) scale(1.06)' : 'none', boxShadow: active ? t.hard : 'none',
           transition: 'transform .13s cubic-bezier(.3,1.4,.5,1), background .12s, color .12s'
@@ -318,7 +359,7 @@ class ReadingLesson extends React.Component {
     const speeds = ['Slow', 'Just right', 'Faster'].map(s => ({ name: s, onPick: () => this.pickSpeed(s), style: chip(st.speed === s) }));
     const cases = ['lowercase', 'UPPERCASE'].map(c => ({ name: c, onPick: () => this.pickCase(c), style: chip(st.letterCase === c) }));
 
-    const isHome = st.screen === 'home', isPlay = st.screen === 'play', isDone = st.screen === 'done', isGrownup = st.screen === 'grownup';
+    const isHome = st.screen === 'home', isCatalog = st.screen === 'catalog', isPlay = st.screen === 'play', isDone = st.screen === 'done', isGrownup = st.screen === 'grownup';
     const gzUnlocked = !st.gzLocked;
 
     const promptText = blended
@@ -348,8 +389,13 @@ class ReadingLesson extends React.Component {
       playScreenStyle: { flex: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(16px,2.4vw,28px)', padding: 'clamp(88px,11vw,120px) clamp(26px,4vw,56px) clamp(24px,3.5vw,44px)', boxSizing: 'border-box', animation: 'rl-rise .35s ease both' },
       stageStyle: { flex: '1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 'clamp(20px,3vw,34px)', width: '100%' },
       promptStyle: { fontSize: 'clamp(17px,2.3vw,24px)', fontWeight: 800, color: t.sub, textAlign: 'center' },
-      wordAreaStyle: { width: 'min(100%,620px)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'clamp(16px,2.2vw,24px)' },
-      unitRowStyle: { display: 'flex', gap: 'clamp(8px,1.6vw,16px)', justifyContent: 'center', flexWrap: 'wrap' },
+      wordAreaStyle: { width: 'min(100%,920px)', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 'clamp(16px,2.2vw,24px)' },
+      unitRowStyle: {
+        display: 'flex', width: '100%', maxWidth: '100%', boxSizing: 'border-box',
+        gap: isLongWord ? 'clamp(2px,.6vw,6px)' : 'clamp(8px,1.6vw,16px)',
+        justifyContent: 'center', flexWrap: isWord ? 'nowrap' : 'wrap',
+        overflowX: isWord ? 'auto' : 'visible', padding: isWord ? '10px 4px 14px' : 0
+      },
       trackStyle: { position: 'relative', width: isWord ? `min(100%, ${n * 140}px)` : 'min(100%, 560px)', height: 'clamp(28px,3.4vw,36px)', borderRadius: '999px', background: t.track, cursor: 'grab', touchAction: 'none' },
       fillStyle: { position: 'absolute', left: 0, top: 0, height: '100%', width: thumbLeft, background: t.trackFill, borderRadius: '999px', transition: st.dragging ? 'none' : 'width .1s' },
       thumbStyle: { position: 'absolute', top: '50%', left: thumbLeft, width: 'clamp(54px,7vw,66px)', height: 'clamp(54px,7vw,66px)', borderRadius: '50%', transform: 'translate(-50%,-50%)', background: t.thumb, border: `4px solid ${t.panel}`, boxShadow: '0 8px 18px -6px rgba(0,0,0,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: st.dragging ? 'none' : 'left .1s', touchAction: 'none' },
@@ -391,9 +437,44 @@ class ReadingLesson extends React.Component {
             <div style={S.screenStyle}>
               <div style={S.homeMascotStyle}><span style={S.mascotTextStyle}>mascot</span></div>
               <div style={S.homeTitleStyle}>Let’s read together!</div>
-              <div style={S.homeSubStyle}>Slide to blend the sounds, listen, then say it out loud.</div>
-              <button style={S.primaryBtnStyle} onClick={this.start}>Start reading</button>
+              <div style={S.homeSubStyle}>Pick a level, blend the sounds, and grow into a confident reader.</div>
+              <button style={S.primaryBtnStyle} onClick={this.start}>Choose a lesson</button>
               <button style={S.grownupLinkStyle} onClick={this.openGrownup}>For grown-ups</button>
+            </div>
+          )}
+
+          {isCatalog && (
+            <div style={{ ...S.screenStyle, justifyContent: 'flex-start', overflowY: 'auto', textAlign: 'left', width: '100%', boxSizing: 'border-box' }}>
+              <div style={{ width: 'min(100%,920px)' }}>
+                <button style={S.gzBackLinkStyle} onClick={() => this.setState({ screen: 'home' })}>‹ Back home</button>
+                <div style={{ ...S.homeTitleStyle, marginTop: '14px' }}>Choose your reading level</div>
+                <div style={{ ...S.homeSubStyle, maxWidth: 'none', marginTop: '6px' }}>Each level adds new sound patterns and bigger words.</div>
+                <div role="tablist" aria-label="Reading levels" style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', margin: '24px 0' }}>
+                  {this.catalog.map((grade) => {
+                    const active = grade.id === selectedGrade?.id;
+                    return <button key={grade.id} role="tab" aria-selected={active} onClick={() => this.selectGrade(grade.id)} style={{
+                      ...chip(active), borderColor: grade.color, background: active ? grade.color : t.panel
+                    }}><span aria-hidden="true" style={{ marginRight: '7px' }}>{grade.shortLabel}</span>{grade.label}</button>;
+                  })}
+                </div>
+                <div style={{ padding: '18px 20px', borderRadius: '18px', background: `${selectedGrade?.color || t.accent}18`, color: t.text, marginBottom: '18px' }}>
+                  <strong style={{ fontSize: '20px' }}>{selectedGrade?.label}</strong>
+                  <div style={{ color: t.sub, fontWeight: 700 }}>{selectedGrade?.description}</div>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(230px,1fr))', gap: '16px' }}>
+                  {selectedGrade?.lessons.map((lesson, index) => (
+                    <button key={lesson.id} onClick={() => this.chooseLesson(selectedGrade, lesson)} style={{
+                      textAlign: 'left', padding: '22px', borderRadius: '20px', border: `2px solid ${t.track}`, background: t.panel,
+                      fontFamily: t.font, color: t.text, cursor: 'pointer', boxShadow: '0 8px 24px -18px rgba(40,60,50,.7)'
+                    }}>
+                      <div style={{ color: selectedGrade.color, fontSize: '13px', fontWeight: 900, letterSpacing: '.12em' }}>LESSON {index + 1}</div>
+                      <div style={{ fontSize: '22px', fontWeight: 900, margin: '7px 0' }}>{lesson.title}</div>
+                      <div style={{ color: t.sub, fontWeight: 700 }}>{lesson.focus}</div>
+                      <div style={{ marginTop: '16px', color: selectedGrade.color, fontWeight: 900 }}>Start lesson ›</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -413,8 +494,14 @@ class ReadingLesson extends React.Component {
                 <div style={S.promptStyle}>{promptText}</div>
                 <div style={S.wordAreaStyle}>
                   <div style={S.unitRowStyle}>
-                    {units.map((u, i) => <div key={i} style={u.style} onClick={u.onTap}>{u.ch}</div>)}
+                    {units.map((u, i) => <div key={i} style={u.style} onClick={u.onTap} title={u.label || ''} aria-label={u.soundTeam ? `${u.ch}, letters working together as one sound` : u.ch}>
+                      {isWord ? <><span>{u.ch}</span>{u.soundTeam && <span style={{ marginTop: '8px', fontSize: '11px', letterSpacing: '.08em', color: u.lit ? t.panel : t.accent2 }}>ONE SOUND</span>}</> : <SentenceToken token={u.ch} soundMap={cur.wordSoundUnits} letterCase={st.letterCase} />}
+                    </div>)}
                   </div>
+                  {isWord && units.some((u) => u.soundTeam) && <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: t.accent2, fontWeight: 900, fontSize: '14px' }}>
+                    <span style={{ width: '14px', height: '14px', borderRadius: '4px', border: `3px solid ${t.accent2}`, background: '#FFF1E3' }}></span>
+                    Letters inside the orange outline make one sound together
+                  </div>}
                   <div style={S.trackStyle} ref={this.trackRef} onPointerDown={this.onDown} onPointerMove={this.onMove} onPointerUp={this.onUp}>
                     <div style={S.fillStyle}></div>
                     <div style={S.thumbStyle}><div style={S.thumbGripStyle}></div></div>
@@ -457,8 +544,9 @@ class ReadingLesson extends React.Component {
                 {stars.map((s, i) => <div key={i} style={s.style}></div>)}
               </div>
               <div style={S.homeTitleStyle}>You did it!</div>
-              <div style={S.homeSubStyle}>You blended 3 words and read a whole sentence.</div>
+              <div style={S.homeSubStyle}>You finished {selectedLesson?.title || 'the lesson'}—three words and a whole sentence!</div>
               <button style={S.primaryBtnStyle} onClick={this.restart}>Read again</button>
+              <button style={S.grownupLinkStyle} onClick={this.chooseAnotherLesson}>Choose another lesson</button>
             </div>
           )}
 

@@ -5,6 +5,19 @@ A lightweight children’s phonics app. The React 18 UI and styles live in a sin
 serves the page and owns all provider calls. There is no authentication, database,
 or attempt-history system; assessment results exist only in the current browser UI.
 
+## Lesson catalog
+
+Lesson content lives in `lessons.js` rather than inside the React component. The
+catalog currently includes nine lessons across Kindergarten, 1st Grade, and 2nd
+Grade, progressing from short-vowel CVC words through digraphs, long vowels,
+two-syllable words, vowel teams, affixes, and longer multisyllabic words.
+
+Each word defines its visible sound units. A multi-letter sound unit such as `th`,
+`sh`, `ch`, `ai`, or `oa` is blended in one step and appears inside an orange
+linked tile labeled “ONE SOUND.” The same visual treatment appears inside mapped
+sentence words. This is instructional metadata, not an automatic pronunciation
+claim; add new words with reviewed sound-unit groupings.
+
 ## Pronunciation flow
 
 1. The server generates normal or slow reference speech with ElevenLabs TTS.
