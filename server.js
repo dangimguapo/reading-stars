@@ -60,8 +60,10 @@ function createRequestHandler(providerFactory = defaultProviders) {
         const audio = await createElevenLabsProvider().synthesize({ text, slow: url.searchParams.get('speed') === 'slow' });
         response.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'private, max-age=3600' }); response.end(audio); return;
       }
-      if (request.method === 'GET' && (request.url === '/' || request.url === '/index.html')) {
-        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); response.end(await readFile(join(__dirname, 'index.html'))); return;
+      if (request.method === 'GET' && (request.url === '/' || request.url === '/index.html' || request.url === '/lessons.js')) {
+        const file = request.url === '/lessons.js' ? 'lessons.js' : 'index.html';
+        const contentType = file.endsWith('.js') ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8';
+        response.writeHead(200, { 'Content-Type': contentType, 'Cache-Control': 'no-store' }); response.end(await readFile(join(__dirname, file))); return;
       }
       sendJson(response, 404, { error: { code: 'not_found', message: 'Not found.' } });
     } catch (error) {
