@@ -3,6 +3,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { join } = require('node:path');
 const catalog = require('../lessons');
 
 test('catalog has progressive K–2 grades with complete lessons', () => {
@@ -29,4 +31,9 @@ test('digraph lesson groups letter teams as one sound unit', () => {
   if (!digraphLesson) throw new Error('Digraph lesson is missing');
   assert.deepEqual(digraphLesson.steps[0]?.soundUnits.map((soundUnit) => soundUnit.text), ['th', 'i', 'n']);
   assert.equal(digraphLesson.steps[0]?.soundUnits[0]?.type, 'sound-team');
+});
+
+test('the browser loads the lesson catalog relative to index.html', () => {
+  const html = readFileSync(join(__dirname, '..', 'index.html'), 'utf8');
+  assert.match(html, /<script src="\.\/lessons\.js"><\/script>/);
 });
